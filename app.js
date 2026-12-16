@@ -1,12 +1,12 @@
 const SIGNALING_URL = "wss://quickcall-signaling.sigmatim720.workers.dev";
+const API_URL = "https://quickcall-signaling.sigmatim720.workers.dev";
 
 const $ = id => document.getElementById(id);
 const home = $("home"), call = $("call"), ended = $("ended");
 const modal = $("joinModal"), people = $("people");
 let ws = null, localStream = null, peerId = null, peers = new Map(), roomId = null;
 let micOn = true, camOn = true, speakerOn = true, joined = false, closing = false;
-let displayName = "Gast", audioContext = null;
-let amAdmin = false;
+let displayName = "Gast", amAdmin = false;
 
 function toast(message) {
   const el = $("toast"); el.textContent = message; el.classList.remove("hidden");
@@ -24,12 +24,11 @@ function addTile(id, name, stream, local=false) {
   const label = document.createElement("div"); label.className = "person-name"; label.textContent = local ? `${name} (Du)` : name;
   const state = document.createElement("div"); state.className = "person-state"; state.textContent = "Verbunden";
   tile.append(avatar, label, state); people.append(tile);
-  if (local) {
-    const cover = document.createElement("div");
-    cover.className = "cam-cover";
-    cover.style.cssText = "position:absolute;inset:0;background:#000;display:none;z-index:1;";
-    tile.appendChild(cover);
-  }
+  const cover = document.createElement("div");
+  cover.className = "cam-cover";
+  cover.style.cssText = "position:absolute;inset:0;background:#000;display:none;z-index:1;";
+  tile.appendChild(cover);
+  if (amAdmin && id !== "local") addAdminButtonsToTile(tile);
   }
   if (stream) {
   let video = tile.querySelector("video");
@@ -38,7 +37,6 @@ function addTile(id, name, stream, local=false) {
   video.classList.remove("hidden");
   const avatar = tile.querySelector(".avatar"); if (avatar) avatar.classList.add("hidden");
   }
-  if (amAdmin && id !== "local") addAdminButtonsToTile(tile);
   return tile;
 }
 function addAdminButtonsToTile(tile) {
@@ -68,32 +66,17 @@ function removeTile(id) { const el = document.getElementById(`tile-${id}`); if (
 function showCover(on) {
   const tile = document.getElementById("tile-local");
   if (!tile) return;
-  let cover = tile.querySelector(".cam-cover");
-  if (!cover) {
-  cover = document.createElement("div");
-  cover.className = "cam-cover";
-  cover.style.cssText = "position:absolute;inset:0;background:#000;display:none;z-index:1;";
-  tile.appendChild(cover);
-  }
-  cover.style.display = on ? "block" : "none";
+  const cover = tile.querySelector(".cam-cover");
+  if (cover) cover.style.display = on ? "block" : "none";
 }
 function applyRemoteCover(peerId, videoOn) {
   const tile = document.getElementById(`tile-${peerId}`);
   if (!tile) return;
-  let cover = tile.querySelector(".cam-cover");
-  if (!cover) {
-  cover = document.createElement("div");
-  cover.className = "cam-cover";
-  cover.style.cssText = "position:absolute;inset:0;background:#000;display:none;z-index:1;";
-  tile.appendChild(cover);
-  }
-  cover.style.display = videoOn ? "none" : "block";
+  const cover = tile.querySelector(".cam-cover");
+  if (cover) cover.style.display = videoOn ? "none" : "block";
 }
 
 async function startRoom(id, name) {
-  if (SIGNALING_URL.includes("YOUR-WORKER")) {
-  toast("Bitte zuerst die Worker-Adresse in site/app.js eintragen."); return;
-  }
   roomId = id; displayName = name || "Gast"; closing = false;
   show(call); $("roomTitle").textContent = "Dein Gruppenanruf"; $("status").textContent = "Mikrofon und Kamera werden gestartet …";
   try {
@@ -108,7 +91,7 @@ async function startRoom(id, name) {
   connectSocket();
 }
 function connectSocket() {
-  const url = `${SIGNALING_URL.replace(/\/$/,"")}/room/${roomId}`;
+  const url = `${SIGNALING_URL}/room/${roomId}`;
   ws = new WebSocket(url);
   ws.onopen = () => ws.send(JSON.stringify({ type:"join", name:displayName }));
   ws.onmessage = async event => {
@@ -182,62 +165,4 @@ async function handleSignal(msg) {
   await pc.setRemoteDescription(msg.payload);
   const answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
   send({ type:"answer", to:msg.from, payload:pc.localDescription });
-  } else if (msg.type === "answer") {
-  await pc.setRemoteDescription(msg.payload);
-  } else if (msg.type === "ice") {
-  if (msg.payload) await pc.addIceCandidate(msg.payload);
-  }
-  } catch (e) { console.warn("WebRTC signaling:", e); }
-}
-function closePeer(id) {
-  const entry = peers.get(id); if (entry) { entry.pc.close(); peers.delete(id); }
-  removeTile(id);
-}
-function updateCount() {
-  const count = peers.size + 1;
-  $("status").textContent = `Du bist dabei · ${count}/5 Personen`;
-}
-function updateMedia() {
-  send({ type:"media", audio:micOn, video:camOn });
-  $("micBtn").classList.toggle("off", !micOn); $("micBtn").querySelector("small").textContent = micOn ? "Mikro an" : "Mikro aus";
-  $("camBtn").classList.toggle("off", !camOn); $("camBtn").querySelector("small").textContent = camOn ? "Kamera an" : "Kamera aus";
-  $("speakerBtn").classList.toggle("off", !speakerOn); $("speakerBtn").querySelector("small").textContent = speakerOn ? "Ton an" : "Ton aus";
-  document.querySelectorAll(".tile video").forEach(v => { if (!v.muted || v.id !== "local-video") v.muted = !speakerOn || v === document.querySelector("#tile-local video"); });
-}
-function cleanup(notify=true) {
-  closing = true;
-  if (notify) send({ type:"leave" });
-  if (ws) { try { ws.close(); } catch {} ws = null; }
-  for (const id of [...peers.keys()]) closePeer(id);
-  if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
-  people.innerHTML = ""; joined = false; peerId = null; roomId = null; amAdmin = false;
-}
-
-$("createBtn").onclick = async () => {
-  const res = await fetch("https://quickcall-signaling.sigmatim720.workers.dev/api/rooms", { method: "POST" });
-  const data = await res.json();
-  if (!data.id) { toast("Raum konnte nicht erstellt werden."); return; }
-  history.replaceState({}, "", `?room=${data.id}`);
-  modal.classList.remove("hidden"); $("nameInput").value = "";
-};
-$("yesBtn").onclick = () => {
-  const id = new URLSearchParams(location.search).get("room");
-  if (!id) return;
-  modal.classList.add("hidden"); startRoom(id, $("nameInput").value.trim() || "Gast");
-};
-$("noBtn").onclick = () => { modal.classList.add("hidden"); history.replaceState({}, "", location.pathname); show(home); };
-$("copyBtn").onclick = async () => {
-  try { await navigator.clipboard.writeText(inviteUrl(roomId)); toast("Einladungslink kopiert!"); }
-  catch { prompt("Kopiere diesen Einladungslink:", inviteUrl(roomId)); }
-};
-$("micBtn").onclick = () => { if (!localStream) return; micOn = !micOn; localStream.getAudioTracks().forEach(t => t.enabled = micOn); updateMedia(); };
-$("camBtn").onclick = () => { if (!localStream) return; camOn = !camOn; showCover(!camOn); updateMedia(); };
-$("speakerBtn").onclick = () => { speakerOn = !speakerOn; updateMedia(); };
-$("leaveBtn").onclick = () => { cleanup(true); show(ended); history.replaceState({}, "", location.pathname); };
-$("homeBtn").onclick = () => show(home);
-
-const incomingRoom = new URLSearchParams(location.search).get("room");
-if (incomingRoom && /^[a-zA-Z0-9_-]{6,80}$/.test(incomingRoom)) {
-  modal.classList.remove("hidden");
-  $("modalTitle").textContent = "Möchtest du diesem Anruf beitreten?";
-}
+  } else if (msg.type ===
