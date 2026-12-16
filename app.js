@@ -165,4 +165,62 @@ async function handleSignal(msg) {
   await pc.setRemoteDescription(msg.payload);
   const answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
   send({ type:"answer", to:msg.from, payload:pc.localDescription });
-  } else if (msg.type ===
+  } else if (msg.type === "answer") {
+  await pc.setRemoteDescription(msg.payload);
+  } else if (msg.type === "ice") {
+  if (msg.payload) await pc.addIceCandidate(msg.payload);
+  }
+  } catch (e) { console.warn("WebRTC signaling:", e); }
+}
+function closePeer(id) {
+  const entry = peers.get(id); if (entry) { entry.pc.close(); peers.delete(id); }
+  removeTile(id);
+}
+function updateCount() {
+  const count = peers.size + 1;
+  $("status").textContent = `Du bist dabei · ${count}/5 Personen`;
+}
+function updateMedia() {
+  send({ type:"media", audio:micOn, video:camOn });
+  $("micBtn").classList.toggle("off", !micOn); $("micBtn").querySelector("small").textContent = micOn ? "Mikro an" : "Mikro aus";
+  $("camBtn").classList.toggle("off", !camOn); $("camBtn").querySelector("small").textContent = camOn ? "Kamera an" : "Kamera aus";
+  $("speakerBtn").classList.toggle("off", !speakerOn); $("speakerBtn").querySelector("small").textContent = speakerOn ? "Ton an" : "Ton aus";
+  document.querySelectorAll(".tile video").forEach(v => { if (!v.muted || v.id !== "local-video") v.muted = !speakerOn || v === document.querySelector("#tile-local video"); });
+}
+function cleanup(notify=true) {
+  closing = true;
+  if (notify) send({ type:"leave" });
+  if (ws) { try { ws.close(); } catch {} ws = null; }
+  for (const id of [...peers.keys()]) closePeer(id);
+  if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+  people.innerHTML = ""; joined = false; peerId = null; roomId = null; amAdmin = false;
+}
+
+$("createBtn").onclick = async () => {
+  const res = await fetch(`${API_URL}/api/rooms`, { method: "POST" });
+  const data = await res.json();
+  if (!data.id) { toast("Raum konnte nicht erstellt werden."); return; }
+  history.replaceState({}, "", `?room=${data.id}`);
+  modal.classList.remove("hidden"); $("nameInput").value = "";
+};
+$("yesBtn").onclick = () => {
+  const id = new URLSearchParams(location.search).get("room");
+  if (!id) return;
+  modal.classList.add("hidden"); startRoom(id, $("nameInput").value.trim() || "Gast");
+};
+$("noBtn").onclick = () => { modal.classList.add("hidden"); history.replaceState({}, "", location.pathname); show(home); };
+$("copyBtn").onclick = async () => {
+  try { await navigator.clipboard.writeText(inviteUrl(roomId)); toast("Einladungslink kopiert!"); }
+  catch { prompt("Kopiere diesen Einladungslink:", inviteUrl(roomId)); }
+};
+$("micBtn").onclick = () => { if (!localStream) return; micOn = !micOn; localStream.getAudioTracks().forEach(t => t.enabled = micOn); updateMedia(); };
+$("camBtn").onclick = () => { if (!localStream) return; camOn = !camOn; showCover(!camOn); updateMedia(); };
+$("speakerBtn").onclick = () => { speakerOn = !speakerOn; updateMedia(); };
+$("leaveBtn").onclick = () => { cleanup(true); show(ended); history.replaceState({}, "", location.pathname); };
+$("homeBtn").onclick = () => show(home);
+
+const incomingRoom = new URLSearchParams(location.search).get("room");
+if (incomingRoom && /^[a-f0-9]{24}$/.test(incomingRoom)) {
+  modal.classList.remove("hidden");
+  $("modalTitle").textContent = "Möchtest du diesem Anruf beitreten?";
+}
