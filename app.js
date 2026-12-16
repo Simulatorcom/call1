@@ -6,6 +6,7 @@ const modal = $("joinModal"), people = $("people");
 let ws = null, localStream = null, peerId = null, peers = new Map(), roomId = null;
 let micOn = true, camOn = true, speakerOn = true, joined = false, closing = false;
 let displayName = "Gast", audioContext = null;
+let amAdmin = false;
 
 function toast(message) {
   const el = $("toast"); el.textContent = message; el.classList.remove("hidden");
@@ -27,6 +28,12 @@ function addTile(id, name, stream, local=false) {
   const label = document.createElement("div"); label.className = "person-name"; label.textContent = local ? `${name} (Du)` : name;
   const state = document.createElement("div"); state.className = "person-state"; state.textContent = "Verbunden";
   tile.append(avatar, label, state); people.append(tile);
+  if (local) {
+    const cover = document.createElement("div");
+    cover.className = "cam-cover";
+    cover.style.cssText = "position:absolute;inset:0;background:#000;display:none;z-index:1;";
+    tile.appendChild(cover);
+  }
   }
   if (stream) {
   let video = tile.querySelector("video");
@@ -35,15 +42,57 @@ function addTile(id, name, stream, local=false) {
   video.classList.remove("hidden");
   const avatar = tile.querySelector(".avatar"); if (avatar) avatar.classList.add("hidden");
   }
+  if (amAdmin && id !== "local") addAdminButtonsToTile(tile);
   return tile;
+}
+function addAdminButtonsToTile(tile) {
+  if (tile.querySelector(".admin-btn-row")) return;
+  const id = tile.id.replace("tile-", "");
+  const row = document.createElement("div");
+  row.className = "admin-btn-row";
+  row.style.cssText = "position:absolute;top:8px;left:8px;display:flex;gap:5px;z-index:2;";
+  const mk = (label, action) => {
+    const btn = document.createElement("button");
+    btn.textContent = label;
+    btn.style.cssText = "font-size:10px;padding:4px 7px;border-radius:7px;border:1px solid #34415b;background:#0a1020cc;color:#fff;cursor:pointer;";
+    btn.onclick = () => send({ type: "admin-action", target: id, action });
+    return btn;
+  };
+  row.append(mk("🎙", "mute"), mk("🔇", "unmute"), mk("📷", "cam_on"), mk("📵", "cam_off"));
+  tile.appendChild(row);
 }
 function updateTileMedia(id, videoOn, audioOn) {
   const tile = document.getElementById(`tile-${id}`);
   if (!tile) return;
   const state = tile.querySelector(".person-state");
-  if (state) state.textContent = `${audioOn ? "🎙" : "🔇"} ${videoOn ? "📷" : "Kamera aus"}`;
+  if (state) state.textContent = `${audioOn ? "🎙" : "🔇"} ${videoOn ? "📷" : "—"}`;
 }
 function removeTile(id) { const el = document.getElementById(`tile-${id}`); if (el) el.remove(); }
+
+function showCover(on) {
+  const tile = document.getElementById("tile-local");
+  if (!tile) return;
+  let cover = tile.querySelector(".cam-cover");
+  if (!cover) {
+  cover = document.createElement("div");
+  cover.className = "cam-cover";
+  cover.style.cssText = "position:absolute;inset:0;background:#000;display:none;z-index:1;";
+  tile.appendChild(cover);
+  }
+  cover.style.display = on ? "block" : "none";
+}
+function applyRemoteCover(peerId, videoOn) {
+  const tile = document.getElementById(`tile-${peerId}`);
+  if (!tile) return;
+  let cover = tile.querySelector(".cam-cover");
+  if (!cover) {
+  cover = document.createElement("div");
+  cover.className = "cam-cover";
+  cover.style.cssText = "position:absolute;inset:0;background:#000;display:none;z-index:1;";
+  tile.appendChild(cover);
+  }
+  cover.style.display = videoOn ? "none" : "block";
+}
 
 async function startRoom(id, name) {
   if (SIGNALING_URL.includes("YOUR-WORKER")) {
@@ -70,7 +119,7 @@ function connectSocket() {
   let msg; try { msg = JSON.parse(event.data); } catch { return; }
   if (msg.type === "full") { toast(msg.message || "Der Raum ist voll."); cleanup(false); show(home); return; }
   if (msg.type === "joined") {
-  joined = true; peerId = msg.peerId;
+  joined = true; peerId = msg.peerId; amAdmin = !!msg.youAreAdmin;
   $("status").textContent = `Du bist dabei · ${msg.peers.length + 1}/5 Personen`;
   for (const p of msg.peers) createPeer(p.peerId, p.name, true);
   $("copyBtn").dataset.url = inviteUrl(roomId);
@@ -82,13 +131,30 @@ function connectSocket() {
   } else if (msg.type === "peer-left") {
   closePeer(msg.peerId); updateCount();
   } else if (msg.type === "peer-media") {
+  applyRemoteCover(msg.peerId, msg.video);
   updateTileMedia(msg.peerId, msg.video, msg.audio);
+  } else if (msg.type === "admin-control") {
+  applyAdminControl(msg.action, msg.by);
+  } else if (msg.type === "admin-notice") {
+  toast(`${msg.by} (Admin): ${actionLabel(msg.action)}`);
   }
   };
   ws.onclose = () => { if (!closing) { $("status").textContent = "Verbindung getrennt"; toast("Die Verbindung zum Anruf wurde getrennt."); } };
   ws.onerror = () => toast("Verbindungsfehler. Prüfe deine Internetverbindung.");
 }
 function send(data) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data)); }
+
+function actionLabel(a) {
+  return ({ mute: "Mikro aus", unmute: "Mikro an", cam_on: "Kamera an", cam_off: "Kamera aus" })[a] || a;
+}
+function applyAdminControl(action, by) {
+  if (action === "mute") { micOn = false; localStream.getAudioTracks().forEach(t => t.enabled = false); }
+  if (action === "unmute") { micOn = true; localStream.getAudioTracks().forEach(t => t.enabled = true); }
+  if (action === "cam_off") { camOn = false; showCover(true); }
+  if (action === "cam_on") { camOn = true; showCover(false); }
+  updateMedia();
+  toast(`${by} (Admin) hat dein Gerät umgeschaltet: ${actionLabel(action)}`);
+}
 
 function createPeer(id, name, initiator) {
   if (peers.has(id)) return peers.get(id);
@@ -148,7 +214,7 @@ function cleanup(notify=true) {
   if (ws) { try { ws.close(); } catch {} ws = null; }
   for (const id of [...peers.keys()]) closePeer(id);
   if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
-  people.innerHTML = ""; joined = false; peerId = null; roomId = null;
+  people.innerHTML = ""; joined = false; peerId = null; roomId = null; amAdmin = false;
 }
 
 $("createBtn").onclick = () => { const id = makeRoomId(); history.replaceState({}, "", `?room=${id}`); modal.classList.remove("hidden"); $("nameInput").value = ""; };
@@ -163,7 +229,7 @@ $("copyBtn").onclick = async () => {
   catch { prompt("Kopiere diesen Einladungslink:", inviteUrl(roomId)); }
 };
 $("micBtn").onclick = () => { if (!localStream) return; micOn = !micOn; localStream.getAudioTracks().forEach(t => t.enabled = micOn); updateMedia(); };
-$("camBtn").onclick = () => { if (!localStream) return; camOn = !camOn; localStream.getVideoTracks().forEach(t => t.enabled = camOn); updateMedia(); const v=$("tile-local")?.querySelector("video"); const a=$("tile-local")?.querySelector(".avatar"); if(v) v.classList.toggle("hidden",!camOn); if(a) a.classList.toggle("hidden",camOn); };
+$("camBtn").onclick = () => { if (!localStream) return; camOn = !camOn; showCover(!camOn); updateMedia(); };
 $("speakerBtn").onclick = () => { speakerOn = !speakerOn; updateMedia(); };
 $("leaveBtn").onclick = () => { cleanup(true); show(ended); history.replaceState({}, "", location.pathname); };
 $("homeBtn").onclick = () => show(home);
