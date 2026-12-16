@@ -13,10 +13,6 @@ function toast(message) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.add("hidden"), 3200);
 }
 function show(section) { [home, call, ended].forEach(el => el.classList.add("hidden")); section.classList.remove("hidden"); }
-function makeRoomId() {
-  const bytes = new Uint8Array(12); crypto.getRandomValues(bytes);
-  return [...bytes].map(b => b.toString(16).padStart(2,"0")).join("");
-}
 function inviteUrl(id) { return `${location.origin}${location.pathname}?room=${encodeURIComponent(id)}`; }
 function initials(name) { return (name || "?").trim().split(/\s+/).slice(0,2).map(x=>x[0]).join("").toUpperCase(); }
 
@@ -217,7 +213,13 @@ function cleanup(notify=true) {
   people.innerHTML = ""; joined = false; peerId = null; roomId = null; amAdmin = false;
 }
 
-$("createBtn").onclick = () => { const id = makeRoomId(); history.replaceState({}, "", `?room=${id}`); modal.classList.remove("hidden"); $("nameInput").value = ""; };
+$("createBtn").onclick = async () => {
+  const res = await fetch("https://quickcall-signaling.sigmatim720.workers.dev/api/rooms", { method: "POST" });
+  const data = await res.json();
+  if (!data.id) { toast("Raum konnte nicht erstellt werden."); return; }
+  history.replaceState({}, "", `?room=${data.id}`);
+  modal.classList.remove("hidden"); $("nameInput").value = "";
+};
 $("yesBtn").onclick = () => {
   const id = new URLSearchParams(location.search).get("room");
   if (!id) return;
