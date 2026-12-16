@@ -1,4 +1,4 @@
-const SIGNALING_URL = "wss://quickcall-signal.sigmatim720.workers.dev";
+const SIGNALING_URL = "wss://quickcall-signaling.sigmatim720.workers.dev";
 
 const $ = id => document.getElementById(id);
 const home = $("home"), call = $("call"), ended = $("ended");
